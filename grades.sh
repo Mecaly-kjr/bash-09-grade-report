@@ -111,7 +111,19 @@ create_report() {
 
     while IFS='|' read -r avg name html css bash git mention; do
         ((rank++))
+    # Display report
+    printf "\n"
+    printf "%4s  %-16s %4s %4s %4s %4s %6s  %s\n" \
+        "RANK" "NAME" "HTML" "CSS" "BASH" "GIT" "AVERAGE" "MENTION"
 
+    rank=0
+
+    while IFS='|' read -r avg name html css bash git mention; do
+        ((rank++))
+
+        printf "%4d  %-16s %4s %4s %4s %4s %6s  %s\n" \
+            "$rank" "$name" "$html" "$css" "$bash" "$git" "$avg" "$mention"
+    done < <(sort -t '|' -k1,1nr "$tmp")
         printf "%4d  %-16s %4s %4s %4s %4s %6s  %s\n" \
             "$rank" "$name" "$html" "$css" "$bash" "$git" "$avg" "$mention"
 
