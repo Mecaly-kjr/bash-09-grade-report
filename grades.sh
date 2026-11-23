@@ -2,6 +2,18 @@
 
 set -o pipefail
 
+# Temporary file used by the report
+TEMP_FILE=""
+
+# Remove temporary file on exit
+cleanup() {
+    if [[ -n "$TEMP_FILE" ]]; then
+        rm -f -- "$TEMP_FILE"
+    fi
+}
+
+trap cleanup EXIT
+
 # Display usage
 usage() {
     echo "Usage: $0 FILE.csv" >&2
@@ -16,25 +28,32 @@ die() {
 # Trim spaces and remove Windows carriage returns
 trim() {
     local value="$1"
+
     value="${value//$'\r'/}"
     value="${value#"${value%%[![:space:]]*}"}"
     value="${value%"${value##*[![:space:]]}"}"
+
     printf '%s' "$value"
 }
 
 # Create the grade report
 create_report() {
     local file="$1"
-    local tmp
     local line_number=1
     local skipped=0
     local total_sum=0
     local student_count=0
     local rank=0
     local valid=true
+    local total
+    local avg
+    local mention
+    local class_avg
+    local score
 
-    tmp=$(mktemp) || die "Cannot create temporary file."
+    TEMP_FILE=$(mktemp) || die "Cannot create temporary file."
 
+    # Read CSV records, skipping the header
     while IFS=',' read -r name html css bash git || [[ -n "$name$html$css$bash$git" ]]; do
         ((line_number++))
 
@@ -69,14 +88,12 @@ create_report() {
         fi
 
         # Calculate total and average
-        local total=$((html + css + bash + git))
-        local avg
+        total=$((html + css + bash + git))
 
-        avg=$(awk -v total="$total" 'BEGIN { printf "%.2f", total / 4 }')
+        avg=$(awk -v total="$total" \
+            'BEGIN { printf "%.2f", total / 4 }')
 
         # Determine mention using total
-        local mention
-
         if (( total >= 64 )); then
             mention="Très bien"
         elif (( total >= 56 )); then
@@ -91,59 +108,43 @@ create_report() {
 
         # Save valid student record
         printf '%s|%s|%s|%s|%s|%s|%s\n' \
-            "$avg" "$name" "$html" "$css" "$bash" "$git" "$mention" >> "$tmp" ||
-            {
-                rm -f "$tmp"
-                die "Cannot write temporary file."
-            }
+            "$avg" "$name" "$html" "$css" "$bash" "$git" "$mention" \
+            >> "$TEMP_FILE" || die "Cannot write temporary file."
 
         total_sum=$((total_sum + total))
         ((student_count++))
 
     done < <(tail -n +2 "$file")
 
-    # Display report
+    # Display report ONCE
     printf "\n"
-    printf "%4d  %-16s %5s %5s %5s %5s %6s  %s\n" \
-    "$rank" "$name" "$html" "$css" "$bash" "$git" "$avg" "$mention"
 
-    rank=0
-
-    while IFS='|' read -r avg name html css bash git mention; do
-        ((rank++))
-    # Display report
-    printf "\n"
     printf "%4s  %-16s %4s %4s %4s %4s %6s  %s\n" \
-        "RANK" "NAME" "HTML" "CSS" "BASH" "GIT" "AVERAGE" "MENTION"
+        "RANK" "NAME" "HTML" "CSS" "BASH" "GIT" "AVG" "MENTION"
 
     rank=0
 
+    # Sort by average, highest first
     while IFS='|' read -r avg name html css bash git mention; do
         ((rank++))
 
         printf "%4d  %-16s %4s %4s %4s %4s %6s  %s\n" \
             "$rank" "$name" "$html" "$css" "$bash" "$git" "$avg" "$mention"
-    done < <(sort -t '|' -k1,1nr "$tmp")
-        printf "%4d  %-16s %4s %4s %4s %4s %6s  %s\n" \
-            "$rank" "$name" "$html" "$css" "$bash" "$git" "$avg" "$mention"
 
-    done < <(sort -t'|' -k1,1nr "$tmp")
+    done < <(sort -t '|' -k1,1nr "$TEMP_FILE")
 
+    # Display footer
     printf '%s\n' "------------------------------------------------------------"
 
     if (( student_count > 0 )); then
-        local class_avg
         class_avg=$(awk -v total="$total_sum" -v count="$student_count" \
             'BEGIN { printf "%.2f", total / (count * 4) }')
-
-        printf "Class average: %s\n" "$class_avg"
     else
-        printf "Class average: 0.00\n"
+        class_avg="0.00"
     fi
 
+    printf "Class average: %s\n" "$class_avg"
     printf "Skipped %d invalid lines (see warnings above)\n" "$skipped"
-
-    rm -f "$tmp"
 }
 
 # Main function
@@ -155,7 +156,8 @@ main() {
 
     local file="$1"
 
-    [[ -f "$file" && -r "$file" ]] || die "File does not exist or cannot be read."
+    [[ -f "$file" && -r "$file" ]] ||
+        die "File does not exist or cannot be read."
 
     create_report "$file"
 }
